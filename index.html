@@ -297,7 +297,17 @@ $('save').onclick = () => {
   if (photoImg) ctx.drawImage(photoImg, 0, 0, w, h);
   renderer.render(scene, camera);
   ctx.drawImage(canvas, 0, 0, w, h);
-  const a = document.createElement('a'); a.href = out.toDataURL('image/png'); a.download = 'glasses.png'; a.click();
+  out.toBlob(async blob => {
+    const file = new File([blob], '3d-fitting.png', { type: 'image/png' });
+    // iPad/iPhone: 共有シートから「画像を保存」でカメラロールへ
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return; }
+      catch (err) { if (err.name === 'AbortError') return; }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = file.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, 'image/png');
 };
 
 apply(); layout();
