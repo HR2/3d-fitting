@@ -6,78 +6,32 @@
 <title>３D位置合わせ</title>
 <style>
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, sans-serif; background: #222; color: #eee; display: flex; height: 100vh; overflow: hidden; }
-  #panel { width: 280px; padding: 14px; background: #2d2d2d; overflow-y: auto; font-size: 13px; }
-  #panel h2 { font-size: 15px; margin: 0 0 10px; }
-  #panel section { border-top: 1px solid #444; padding: 10px 0; }
-  label { display: block; margin: 6px 0 2px; }
-  input[type=range] { width: 100%; }
-  .row { display: flex; justify-content: space-between; }
-  button { margin: 4px 4px 0 0; padding: 5px 10px; background: #444; color: #eee; border: 1px solid #666; border-radius: 4px; cursor: pointer; }
-  button:hover { background: #555; }
-  #view { flex: 1; position: relative; display: flex; align-items: center; justify-content: center; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #222; color: #eee; height: 100vh; height: 100dvh; overflow: hidden; }
+  #view { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
   #stage { position: relative; background: #111 center/contain no-repeat; }
   #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
-  .help { color: #aaa; line-height: 1.6; }
-  body { height: 100dvh; }
-  input[type=range] { height: 28px; }
-  button { padding: 8px 12px; }
-  body.hide-panel #panel { display: none; }
-  #togglePanel { position: absolute; top: 10px; left: 10px; z-index: 5; margin: 0; width: 44px; height: 44px; padding: 0; font-size: 20px; background: rgba(40,40,40,.75); border-radius: 22px; }
+  button { font: inherit; color: #eee; background: #444; border: 1px solid #666; border-radius: 6px; cursor: pointer; }
+  /* ハンバーガーメニュー */
+  #togglePanel { position: absolute; top: 10px; left: 10px; z-index: 6; width: 44px; height: 44px; padding: 0; font-size: 20px; background: rgba(40,40,40,.75); border-radius: 22px; }
+  #panel { position: absolute; top: 62px; left: 10px; z-index: 6; width: 260px; padding: 6px; background: rgba(40,40,40,.95); border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,.5); display: none; }
+  body.menu-open #panel { display: block; }
+  .item { display: block; width: 100%; padding: 14px 12px; margin: 0; text-align: left; font-size: 15px; background: none; border: 0; border-radius: 6px; color: #eee; cursor: pointer; }
+  .item:hover { background: #555; }
+  .item input { display: none; }
+  /* 視野角スライダー(右端・縦) */
+  #fovBox { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); z-index: 5; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 6px; background: rgba(40,40,40,.6); border-radius: 22px; font-size: 12px; }
+  #fov { writing-mode: vertical-lr; direction: rtl; width: 32px; height: min(50vh, 320px); margin: 0; }
+  /* Z軸回転ハンドル */
   #xHandle { position: absolute; width: 44px; z-index: 4; touch-action: none; cursor: grab; display: flex; align-items: center; justify-content: center; }
   #xHandle svg { width: 100%; height: 100%; overflow: visible; }
   #xHandle path.track { fill: none; stroke: rgba(255,255,255,.55); stroke-width: 6; stroke-linecap: round; }
   #xHandle.active path.track { stroke: #6cf; }
   #xHandle circle { fill: #fff; stroke: #333; stroke-width: 2; }
   #xHandle span { position: absolute; font: bold 12px system-ui; color: #333; pointer-events: none; }
-  /* 縦長画面(タブレット縦向き等): 写真を上、パネルを下に */
-  @media (orientation: portrait), (max-width: 700px) {
-    body { flex-direction: column-reverse; }
-    #panel { width: 100%; height: 40%; }
-    #view { min-height: 0; }
-  }
 </style>
 </head>
 <body>
-<div id="panel">
-  <h2>３D位置合わせ</h2>
-  <section>
-    <label>写真</label><input type="file" id="photo" accept="image/*">
-    <label>3Dモデル (GLB / glTF / OBJ / FBX)</label><input type="file" id="model">
-    <button id="defaultModel">標準メガネに戻す</button>
-  </section>
-  <section>
-    <div class="row"><label>視野角 (FOV)</label><span id="fovVal">30°</span></div>
-    <input type="range" id="fov" min="5" max="120" step="1" value="30">
-  </section>
-  <section>
-    <div class="row"><label>回転 X</label><span id="rxVal"></span></div><input type="range" id="rx" min="-180" max="180" step="0.5">
-    <div class="row"><label>回転 Y</label><span id="ryVal"></span></div><input type="range" id="ry" min="-180" max="180" step="0.5">
-    <div class="row"><label>回転 Z</label><span id="rzVal"></span></div><input type="range" id="rz" min="-180" max="180" step="0.5">
-    <div class="row"><label>位置 X</label><span id="pxVal"></span></div><input type="range" id="px" min="-3" max="3" step="0.005">
-    <div class="row"><label>位置 Y</label><span id="pyVal"></span></div><input type="range" id="py" min="-3" max="3" step="0.005">
-    <div class="row"><label>位置 Z (奥行き)</label><span id="pzVal"></span></div><input type="range" id="pz" min="-20" max="4" step="0.01">
-    <div class="row"><label>拡大縮小</label><span id="sVal"></span></div><input type="range" id="s" min="0.05" max="5" step="0.01">
-    <button id="reset">リセット</button>
-  </section>
-  <section>
-    <label><input type="checkbox" id="lensVisible" checked> レンズ表示</label>
-    <button id="save">画像を保存</button>
-  </section>
-  <section class="help">
-    左ドラッグ: 回転<br>
-    モデル右のハンドルをドラッグ: Z軸回転(傾き)<br>
-    ☰ボタン: パネルを隠す/表示<br>
-    右ドラッグ / Shift+ドラッグ: 移動<br>
-    Alt+ドラッグ: Z軸回転<br>
-    ホイール: 拡大縮小<br>
-    Shift+ホイール: 奥行き移動<br>
-    【タッチ】1本指: 回転 / 2本指: 移動 / ピンチ: 拡大縮小<br>
-    ※カメラは固定、モデルのみ動きます
-  </section>
-</div>
 <div id="view">
-  <button id="togglePanel" title="パネルの表示/非表示">☰</button>
   <div id="stage"><canvas id="c"></canvas>
     <div id="xHandle" title="モデルの周りに円を描くようにドラッグでZ軸回転">
       <svg viewBox="0 0 44 100" preserveAspectRatio="none"><path class="track" d="M14 4 Q40 50 14 96"/></svg>
@@ -85,6 +39,17 @@
       <span style="left:23px">Z</span>
     </div>
   </div>
+</div>
+<button id="togglePanel" title="メニュー">☰</button>
+<div id="panel">
+  <label class="item">写真ファイルを選択<input type="file" id="photo" accept="image/*"></label>
+  <label class="item">3Dモデルファイルを選択<input type="file" id="model"></label>
+  <button class="item" id="save">写真を書き出し</button>
+</div>
+<div id="fovBox">
+  <span>視野角</span>
+  <input type="range" id="fov" min="5" max="120" step="1" value="30" aria-label="視野角">
+  <span id="fovVal">30°</span>
 </div>
 
 <script type="importmap">
@@ -153,14 +118,9 @@ function setModel(obj, normalize) {
     model = wrap;
   }
   pivot.add(model);
-  applyLens();
 }
 setModel(makeGlasses(), false);
 
-function applyLens() {
-  const v = $('lensVisible').checked;
-  model?.traverse(o => { if (o.userData.lens) o.visible = v; });
-}
 
 // ---- レイアウト ----
 function layout() {
@@ -173,30 +133,23 @@ function layout() {
 }
 addEventListener('resize', layout);
 new ResizeObserver(layout).observe(view);
-$('togglePanel').onclick = () => document.body.classList.toggle('hide-panel');
+$('togglePanel').onclick = () => document.body.classList.toggle('menu-open');
+const closeMenu = () => document.body.classList.remove('menu-open');
+canvas.addEventListener('pointerdown', closeMenu);
 
 // ---- 状態 ⇄ UI ----
-const keys = ['rx', 'ry', 'rz', 'px', 'py', 'pz', 's'];
 function apply() {
   const d = THREE.MathUtils.degToRad;
   pivot.rotation.set(d(state.rx), d(state.ry), d(state.rz), 'YXZ');
   pivot.position.set(state.px, state.py, state.pz);
   pivot.scale.setScalar(state.s);
-  for (const k of keys) {
-    $(k).value = state[k];
-    $(k + 'Val').textContent = (+state[k]).toFixed(k[0] === 'r' ? 1 : 3);
-  }
 }
-for (const k of keys) $(k).addEventListener('input', e => { state[k] = +e.target.value; apply(); });
 const wrapDeg = a => ((a + 180) % 360 + 360) % 360 - 180;
 
 $('fov').addEventListener('input', e => {
   camera.fov = +e.target.value; camera.updateProjectionMatrix();
   $('fovVal').textContent = camera.fov + '°';
 });
-$('reset').onclick = () => { Object.assign(state, { rx: 0, ry: 0, rz: 0, px: 0, py: 0, pz: 0, s: 1 }); apply(); };
-$('lensVisible').onchange = applyLens;
-$('defaultModel').onclick = () => setModel(makeGlasses(), false);
 
 // ---- マウス操作(モデルを動かす) ----
 // 画面上のピクセル移動量をモデル深度でのワールド量に換算して移動
@@ -267,6 +220,7 @@ canvas.addEventListener('wheel', e => {
 
 // ---- 読み込み ----
 $('photo').onchange = e => {
+  closeMenu();
   const f = e.target.files[0]; if (!f) return;
   const url = URL.createObjectURL(f);
   const img = new Image();
@@ -277,6 +231,7 @@ $('photo').onchange = e => {
   img.src = url;
 };
 $('model').onchange = e => {
+  closeMenu();
   const f = e.target.files[0]; if (!f) return;
   const url = URL.createObjectURL(f);
   const ext = f.name.split('.').pop().toLowerCase();
@@ -291,6 +246,7 @@ $('model').onchange = e => {
 
 // ---- 保存(写真+3D合成) ----
 $('save').onclick = () => {
+  closeMenu();
   const w = photoImg ? photoImg.width : canvas.width, h = photoImg ? photoImg.height : canvas.height;
   const out = document.createElement('canvas'); out.width = w; out.height = h;
   const ctx = out.getContext('2d');
