@@ -24,7 +24,7 @@
   button { padding: 8px 12px; }
   body.hide-panel #panel { display: none; }
   #togglePanel { position: absolute; top: 10px; left: 10px; z-index: 5; margin: 0; width: 44px; height: 44px; padding: 0; font-size: 20px; background: rgba(40,40,40,.75); border-radius: 22px; }
-  #xHandle { position: absolute; width: 44px; z-index: 4; touch-action: none; cursor: ns-resize; display: flex; align-items: center; justify-content: center; }
+  #xHandle { position: absolute; width: 44px; z-index: 4; touch-action: none; cursor: grab; display: flex; align-items: center; justify-content: center; }
   #xHandle svg { width: 100%; height: 100%; overflow: visible; }
   #xHandle path.track { fill: none; stroke: rgba(255,255,255,.55); stroke-width: 6; stroke-linecap: round; }
   #xHandle.active path.track { stroke: #6cf; }
@@ -65,24 +65,24 @@
     <button id="save">画像を保存</button>
   </section>
   <section class="help">
-    左ドラッグ: 回転(Y軸)<br>
-    モデル右のハンドルを上下ドラッグ: X軸回転<br>
+    左ドラッグ: 回転<br>
+    モデル右のハンドルをドラッグ: Z軸回転(傾き)<br>
     ☰ボタン: パネルを隠す/表示<br>
     右ドラッグ / Shift+ドラッグ: 移動<br>
     Alt+ドラッグ: Z軸回転<br>
     ホイール: 拡大縮小<br>
     Shift+ホイール: 奥行き移動<br>
-    【タッチ】1本指: 回転(Y軸) / 2本指: 移動 / ピンチ: 拡大縮小<br>
+    【タッチ】1本指: 回転 / 2本指: 移動 / ピンチ: 拡大縮小<br>
     ※カメラは固定、モデルのみ動きます
   </section>
 </div>
 <div id="view">
   <button id="togglePanel" title="パネルの表示/非表示">☰</button>
   <div id="stage"><canvas id="c"></canvas>
-    <div id="xHandle" title="上下にドラッグでX軸回転">
+    <div id="xHandle" title="モデルの周りに円を描くようにドラッグでZ軸回転">
       <svg viewBox="0 0 44 100" preserveAspectRatio="none"><path class="track" d="M14 4 Q40 50 14 96"/></svg>
       <svg style="position:absolute;inset:0" viewBox="0 0 44 100" preserveAspectRatio="xMidYMid meet"><circle cx="27" cy="50" r="12"/></svg>
-      <span style="left:23px">X</span>
+      <span style="left:23px">Z</span>
     </div>
   </div>
 </div>
@@ -208,6 +208,7 @@ function moveBy(dx, dy) {
 }
 function rotateBy(dx, dy) {
   state.ry = wrapDeg(state.ry + dx * 0.4);
+  state.rx = wrapDeg(state.rx + dy * 0.4);
 }
 
 const pts = new Map(); // pointerId -> {x,y}
@@ -300,7 +301,7 @@ $('save').onclick = () => {
 };
 
 apply(); layout();
-// ---- X軸回転ハンドル(モデルの右側に追従) ----
+// ---- Z軸回転ハンドル(モデルの右側に追従) ----
 const xh = $('xHandle'), box3 = new THREE.Box3(), v3 = new THREE.Vector3();
 function placeHandle() {
   if (!model) return;
@@ -316,13 +317,18 @@ function placeHandle() {
   const h = Math.min(Math.max(y1 - y0, 120), 320, H - 20);
   const cy = Math.min(Math.max((y0 + y1) / 2, h / 2 + 10), H - h / 2 - 10);
   const left = Math.min(Math.max(x1 + 12, 0), W - 48);
+  hc.x = (x0 + x1) / 2; hc.y = (y0 + y1) / 2;
   xh.style.left = left + 'px'; xh.style.top = (cy - h / 2) + 'px'; xh.style.height = h + 'px';
 }
+// モデル中心まわりの角度変化でZ軸回転
+const hc = { x: 0, y: 0 };
 let xdrag = null;
-xh.addEventListener('pointerdown', e => { e.stopPropagation(); xh.setPointerCapture(e.pointerId); xdrag = e.clientY; xh.classList.add('active'); });
+const angAt = e => { const r = canvas.getBoundingClientRect(); return Math.atan2(e.clientY - r.top - hc.y, e.clientX - r.left - hc.x) * 180 / Math.PI; };
+xh.addEventListener('pointerdown', e => { e.stopPropagation(); xh.setPointerCapture(e.pointerId); xdrag = angAt(e); xh.classList.add('active'); });
 xh.addEventListener('pointermove', e => {
   if (xdrag === null) return;
-  state.rx = wrapDeg(state.rx + (e.clientY - xdrag) * 0.4); xdrag = e.clientY; apply();
+  const a = angAt(e);
+  state.rz = wrapDeg(state.rz - wrapDeg(a - xdrag)); xdrag = a; apply();
 });
 const xEnd = () => { xdrag = null; xh.classList.remove('active'); };
 xh.addEventListener('pointerup', xEnd); xh.addEventListener('pointercancel', xEnd);
