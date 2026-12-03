@@ -22,6 +22,14 @@
   body { height: 100dvh; }
   input[type=range] { height: 28px; }
   button { padding: 8px 12px; }
+  body.hide-panel #panel { display: none; }
+  #togglePanel { position: absolute; top: 10px; left: 10px; z-index: 5; margin: 0; width: 44px; height: 44px; padding: 0; font-size: 20px; background: rgba(40,40,40,.75); border-radius: 22px; }
+  #xHandle { position: absolute; width: 44px; z-index: 4; touch-action: none; cursor: ns-resize; display: flex; align-items: center; justify-content: center; }
+  #xHandle svg { width: 100%; height: 100%; overflow: visible; }
+  #xHandle path.track { fill: none; stroke: rgba(255,255,255,.55); stroke-width: 6; stroke-linecap: round; }
+  #xHandle.active path.track { stroke: #6cf; }
+  #xHandle circle { fill: #fff; stroke: #333; stroke-width: 2; }
+  #xHandle span { position: absolute; font: bold 12px system-ui; color: #333; pointer-events: none; }
   /* 縦長画面(タブレット縦向き等): 写真を上、パネルを下に */
   @media (orientation: portrait), (max-width: 700px) {
     body { flex-direction: column-reverse; }
@@ -57,16 +65,27 @@
     <button id="save">画像を保存</button>
   </section>
   <section class="help">
-    左ドラッグ: 回転<br>
+    左ドラッグ: 回転(Y軸)<br>
+    モデル右のハンドルを上下ドラッグ: X軸回転<br>
+    ☰ボタン: パネルを隠す/表示<br>
     右ドラッグ / Shift+ドラッグ: 移動<br>
     Alt+ドラッグ: Z軸回転<br>
     ホイール: 拡大縮小<br>
     Shift+ホイール: 奥行き移動<br>
-    【タッチ】1本指: 回転 / 2本指: 移動 / ピンチ: 拡大縮小<br>
+    【タッチ】1本指: 回転(Y軸) / 2本指: 移動 / ピンチ: 拡大縮小<br>
     ※カメラは固定、モデルのみ動きます
   </section>
 </div>
-<div id="view"><div id="stage"><canvas id="c"></canvas></div></div>
+<div id="view">
+  <button id="togglePanel" title="パネルの表示/非表示">☰</button>
+  <div id="stage"><canvas id="c"></canvas>
+    <div id="xHandle" title="上下にドラッグでX軸回転">
+      <svg viewBox="0 0 44 100" preserveAspectRatio="none"><path class="track" d="M14 4 Q40 50 14 96"/></svg>
+      <svg style="position:absolute;inset:0" viewBox="0 0 44 100" preserveAspectRatio="xMidYMid meet"><circle cx="27" cy="50" r="12"/></svg>
+      <span style="left:23px">X</span>
+    </div>
+  </div>
+</div>
 
 <script type="importmap">
 { "imports": {
@@ -153,6 +172,8 @@ function layout() {
   camera.aspect = w / h; camera.updateProjectionMatrix();
 }
 addEventListener('resize', layout);
+new ResizeObserver(layout).observe(view);
+$('togglePanel').onclick = () => document.body.classList.toggle('hide-panel');
 
 // ---- 状態 ⇄ UI ----
 const keys = ['rx', 'ry', 'rz', 'px', 'py', 'pz', 's'];
@@ -187,7 +208,6 @@ function moveBy(dx, dy) {
 }
 function rotateBy(dx, dy) {
   state.ry = wrapDeg(state.ry + dx * 0.4);
-  state.rx = wrapDeg(state.rx + dy * 0.4);
 }
 
 const pts = new Map(); // pointerId -> {x,y}
@@ -280,7 +300,34 @@ $('save').onclick = () => {
 };
 
 apply(); layout();
-renderer.setAnimationLoop(() => renderer.render(scene, camera));
+// ---- X軸回転ハンドル(モデルの右側に追従) ----
+const xh = $('xHandle'), box3 = new THREE.Box3(), v3 = new THREE.Vector3();
+function placeHandle() {
+  if (!model) return;
+  box3.setFromObject(pivot);
+  if (box3.isEmpty()) return;
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let i = 0; i < 8; i++) {
+    v3.set(i & 1 ? box3.max.x : box3.min.x, i & 2 ? box3.max.y : box3.min.y, i & 4 ? box3.max.z : box3.min.z).project(camera);
+    const sx = (v3.x + 1) / 2 * W, sy = (1 - v3.y) / 2 * H;
+    x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
+  }
+  const h = Math.min(Math.max(y1 - y0, 120), 320, H - 20);
+  const cy = Math.min(Math.max((y0 + y1) / 2, h / 2 + 10), H - h / 2 - 10);
+  const left = Math.min(Math.max(x1 + 12, 0), W - 48);
+  xh.style.left = left + 'px'; xh.style.top = (cy - h / 2) + 'px'; xh.style.height = h + 'px';
+}
+let xdrag = null;
+xh.addEventListener('pointerdown', e => { e.stopPropagation(); xh.setPointerCapture(e.pointerId); xdrag = e.clientY; xh.classList.add('active'); });
+xh.addEventListener('pointermove', e => {
+  if (xdrag === null) return;
+  state.rx = wrapDeg(state.rx + (e.clientY - xdrag) * 0.4); xdrag = e.clientY; apply();
+});
+const xEnd = () => { xdrag = null; xh.classList.remove('active'); };
+xh.addEventListener('pointerup', xEnd); xh.addEventListener('pointercancel', xEnd);
+
+renderer.setAnimationLoop(() => { renderer.render(scene, camera); if (xdrag === null) placeHandle(); });
 </script>
 </body>
 </html>
