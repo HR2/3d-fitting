@@ -147,6 +147,10 @@ function apply() {
 const wrapDeg = a => ((a + 180) % 360 + 360) % 360 - 180;
 
 $('fov').addEventListener('input', e => {
+  // 見かけの大きさ・画面上の位置が変わらないよう、スケールとXY位置を補正
+  const t = f => Math.tan(THREE.MathUtils.degToRad(f / 2));
+  const k = t(+e.target.value) / t(camera.fov);
+  state.s *= k; state.px *= k; state.py *= k; apply();
   camera.fov = +e.target.value; camera.updateProjectionMatrix();
   $('fovVal').textContent = camera.fov + '°';
 });
