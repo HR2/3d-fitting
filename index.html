@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>メガネ合わせ</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #222; color: #eee; display: flex; height: 100vh; overflow: hidden; }
+  #panel { width: 280px; padding: 14px; background: #2d2d2d; overflow-y: auto; font-size: 13px; }
+  #panel h2 { font-size: 15px; margin: 0 0 10px; }
+  #panel section { border-top: 1px solid #444; padding: 10px 0; }
+  label { display: block; margin: 6px 0 2px; }
+  input[type=range] { width: 100%; }
+  .row { display: flex; justify-content: space-between; }
+  button { margin: 4px 4px 0 0; padding: 5px 10px; background: #444; color: #eee; border: 1px solid #666; border-radius: 4px; cursor: pointer; }
+  button:hover { background: #555; }
+  #view { flex: 1; position: relative; display: flex; align-items: center; justify-content: center; }
+  #stage { position: relative; background: #111 center/contain no-repeat; }
+  #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+  .help { color: #aaa; line-height: 1.6; }
+  body { height: 100dvh; }
+  input[type=range] { height: 28px; }
+  button { padding: 8px 12px; }
+  /* 縦長画面(タブレット縦向き等): 写真を上、パネルを下に */
+  @media (orientation: portrait), (max-width: 700px) {
+    body { flex-direction: column-reverse; }
+    #panel { width: 100%; height: 40%; }
+    #view { min-height: 0; }
+  }
+</style>
+</head>
+<body>
+<div id="panel">
+  <h2>メガネ合わせ</h2>
+  <section>
+    <label>写真</label><input type="file" id="photo" accept="image/*">
+    <label>3Dモデル (GLB / glTF / OBJ / FBX)</label><input type="file" id="model" accept=".glb,.gltf,.obj,.fbx">
+    <button id="defaultModel">標準メガネに戻す</button>
+  </section>
+  <section>
+    <div class="row"><label>視野角 (FOV)</label><span id="fovVal">30°</span></div>
+    <input type="range" id="fov" min="5" max="120" step="1" value="30">
+  </section>
+  <section>
+    <div class="row"><label>回転 X</label><span id="rxVal"></span></div><input type="range" id="rx" min="-180" max="180" step="0.5">
+    <div class="row"><label>回転 Y</label><span id="ryVal"></span></div><input type="range" id="ry" min="-180" max="180" step="0.5">
+    <div class="row"><label>回転 Z</label><span id="rzVal"></span></div><input type="range" id="rz" min="-180" max="180" step="0.5">
+    <div class="row"><label>位置 X</label><span id="pxVal"></span></div><input type="range" id="px" min="-3" max="3" step="0.005">
+    <div class="row"><label>位置 Y</label><span id="pyVal"></span></div><input type="range" id="py" min="-3" max="3" step="0.005">
+    <div class="row"><label>位置 Z (奥行き)</label><span id="pzVal"></span></div><input type="range" id="pz" min="-20" max="4" step="0.01">
+    <div class="row"><label>拡大縮小</label><span id="sVal"></span></div><input type="range" id="s" min="0.05" max="5" step="0.01">
+    <button id="reset">リセット</button>
+  </section>
+  <section>
+    <label><input type="checkbox" id="lensVisible" checked> レンズ表示</label>
+    <button id="save">画像を保存</button>
+  </section>
+  <section class="help">
+    左ドラッグ: 回転<br>
+    右ドラッグ / Shift+ドラッグ: 移動<br>
+    Alt+ドラッグ: Z軸回転<br>
+    ホイール: 拡大縮小<br>
+    Shift+ホイール: 奥行き移動<br>
+    【タッチ】1本指: 回転 / 2本指: 移動 / ピンチ: 拡大縮小<br>
+    ※カメラは固定、モデルのみ動きます
+  </section>
+</div>
+<div id="view"><div id="stage"><canvas id="c"></canvas></div></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+
+const $ = id => document.getElementById(id);
+const canvas = $('c'), stage = $('stage'), view = $('view');
+const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(devicePixelRatio);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, 1, 0.01, 1000);
+camera.position.set(0, 0, 5); // 固定
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.2));
+const dl = new THREE.DirectionalLight(0xffffff, 1.5); dl.position.set(1, 2, 3); scene.add(dl);
+
+// モデル用ピボット(これを動かす)
+const pivot = new THREE.Group(); scene.add(pivot);
+const state = { rx: 0, ry: 0, rz: 0, px: 0, py: 0, pz: 0, s: 1 };
+let photoImg = null, photoAspect = 4 / 3;
+
+// ---- 標準メガネ(手続き生成) ----
+function makeGlasses() {
+  const g = new THREE.Group();
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, metalness: 0.3, roughness: 0.4 });
+  const lensMat = new THREE.MeshPhysicalMaterial({ color: 0x99bbdd, transparent: true, opacity: 0.25, roughness: 0, metalness: 0, name: 'lens' });
+  const R = 0.25, t = 0.022, gap = 0.1;
+  for (const sx of [-1, 1]) {
+    const cx = sx * (R + gap / 2);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(R, t, 12, 64), frameMat);
+    rim.scale.set(1.1, 0.85, 1); rim.position.x = cx; g.add(rim);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(R, 48), lensMat);
+    lens.scale.set(1.1, 0.85, 1); lens.position.x = cx; lens.userData.lens = true; g.add(lens);
+    // テンプル
+    const len = 1.1;
+    const temple = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.04, len), frameMat);
+    temple.position.set(sx * (R * 1.1 * 2 + gap / 2 - 0.0), 0.05, -len / 2);
+    g.add(temple);
+    const hinge = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 0.05), frameMat);
+    hinge.position.set(sx * (R * 1.1 * 2 + gap / 2 - 0.03), 0.05, 0); g.add(hinge);
+  }
+  const bridge = new THREE.Mesh(new THREE.TorusGeometry(gap / 2 + 0.03, t * 0.8, 8, 24, Math.PI), frameMat);
+  bridge.position.y = 0.06; g.add(bridge);
+  return g;
+}
+
+let model = null;
+function setModel(obj, normalize) {
+  if (model) pivot.remove(model);
+  model = obj;
+  if (normalize) { // 幅を約1.2にして中心へ
+    const box = new THREE.Box3().setFromObject(obj);
+    const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+    const k = 1.2 / Math.max(size.x, size.y, size.z, 1e-6);
+    const wrap = new THREE.Group(); obj.position.sub(c); wrap.add(obj); wrap.scale.setScalar(k);
+    model = wrap;
+  }
+  pivot.add(model);
+  applyLens();
+}
+setModel(makeGlasses(), false);
+
+function applyLens() {
+  const v = $('lensVisible').checked;
+  model?.traverse(o => { if (o.userData.lens) o.visible = v; });
+}
+
+// ---- レイアウト ----
+function layout() {
+  const W = view.clientWidth, H = view.clientHeight;
+  let w = W, h = W / photoAspect;
+  if (h > H) { h = H; w = H * photoAspect; }
+  stage.style.width = w + 'px'; stage.style.height = h + 'px';
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener('resize', layout);
+
+// ---- 状態 ⇄ UI ----
+const keys = ['rx', 'ry', 'rz', 'px', 'py', 'pz', 's'];
+function apply() {
+  const d = THREE.MathUtils.degToRad;
+  pivot.rotation.set(d(state.rx), d(state.ry), d(state.rz), 'YXZ');
+  pivot.position.set(state.px, state.py, state.pz);
+  pivot.scale.setScalar(state.s);
+  for (const k of keys) {
+    $(k).value = state[k];
+    $(k + 'Val').textContent = (+state[k]).toFixed(k[0] === 'r' ? 1 : 3);
+  }
+}
+for (const k of keys) $(k).addEventListener('input', e => { state[k] = +e.target.value; apply(); });
+const wrapDeg = a => ((a + 180) % 360 + 360) % 360 - 180;
+
+$('fov').addEventListener('input', e => {
+  camera.fov = +e.target.value; camera.updateProjectionMatrix();
+  $('fovVal').textContent = camera.fov + '°';
+});
+$('reset').onclick = () => { Object.assign(state, { rx: 0, ry: 0, rz: 0, px: 0, py: 0, pz: 0, s: 1 }); apply(); };
+$('lensVisible').onchange = applyLens;
+$('defaultModel').onclick = () => setModel(makeGlasses(), false);
+
+// ---- マウス操作(モデルを動かす) ----
+// 画面上のピクセル移動量をモデル深度でのワールド量に換算して移動
+function moveBy(dx, dy) {
+  const dist = camera.position.z - state.pz;
+  const worldH = 2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const k = worldH / canvas.clientHeight;
+  state.px += dx * k; state.py -= dy * k;
+}
+function rotateBy(dx, dy) {
+  state.ry = wrapDeg(state.ry + dx * 0.4);
+  state.rx = wrapDeg(state.rx + dy * 0.4);
+}
+
+const pts = new Map(); // pointerId -> {x,y}
+let drag = null;       // マウス/1本指用
+let pinch = null;      // 2本指用 {cx,cy,d}
+const twoInfo = () => {
+  const [a, b] = [...pts.values()];
+  return { cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) };
+};
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => {
+  canvas.setPointerCapture(e.pointerId);
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pts.size === 1) {
+    const mode = e.pointerType === 'mouse' && (e.button === 2 || e.shiftKey) ? 'move'
+               : e.pointerType === 'mouse' && e.altKey ? 'roll' : 'rotate';
+    drag = { mode, x: e.clientX, y: e.clientY };
+    canvas.style.cursor = 'grabbing';
+  } else if (pts.size === 2) {
+    drag = null; pinch = twoInfo();
+  }
+});
+canvas.addEventListener('pointermove', e => {
+  if (!pts.has(e.pointerId)) return;
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && pts.size >= 2) {
+    const n = twoInfo();
+    moveBy(n.cx - pinch.cx, n.cy - pinch.cy);
+    if (pinch.d > 0) state.s = Math.min(5, Math.max(0.05, state.s * n.d / pinch.d));
+    pinch = n; apply();
+  } else if (drag) {
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    drag.x = e.clientX; drag.y = e.clientY;
+    if (drag.mode === 'rotate') rotateBy(dx, dy);
+    else if (drag.mode === 'roll') state.rz = wrapDeg(state.rz - dx * 0.4);
+    else moveBy(dx, dy);
+    apply();
+  }
+});
+const endPt = e => {
+  pts.delete(e.pointerId);
+  if (pts.size < 2) pinch = null;
+  if (pts.size === 1) { // 2本→1本: 回転をジャンプさせず再開
+    const [p] = pts.values(); drag = { mode: 'rotate', x: p.x, y: p.y };
+  }
+  if (pts.size === 0) { drag = null; canvas.style.cursor = 'grab'; }
+};
+canvas.addEventListener('pointerup', endPt);
+canvas.addEventListener('pointercancel', endPt);
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (e.shiftKey) state.pz = Math.min(4, Math.max(-20, state.pz - Math.sign(e.deltaY || e.deltaX) * 0.1));
+  else state.s = Math.min(5, Math.max(0.05, state.s * Math.exp(-e.deltaY * 0.001)));
+  apply();
+}, { passive: false });
+
+// ---- 読み込み ----
+$('photo').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const url = URL.createObjectURL(f);
+  const img = new Image();
+  img.onload = () => {
+    photoImg = img; photoAspect = img.width / img.height;
+    stage.style.backgroundImage = `url(${url})`; layout();
+  };
+  img.src = url;
+};
+$('model').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const url = URL.createObjectURL(f);
+  const ext = f.name.split('.').pop().toLowerCase();
+  const fail = err => alert('読み込み失敗: ' + err);
+  if (ext === 'obj') new OBJLoader().load(url, o => {
+    o.traverse(m => { if (m.isMesh) m.material = new THREE.MeshStandardMaterial({ color: 0x222222, metalness: 0.3, roughness: 0.4 }); });
+    setModel(o, true);
+  }, undefined, fail);
+  else if (ext === 'fbx') new FBXLoader().load(url, o => setModel(o, true), undefined, fail);
+  else new GLTFLoader().load(url, g => setModel(g.scene, true), undefined, fail);
+};
+
+// ---- 保存(写真+3D合成) ----
+$('save').onclick = () => {
+  const w = photoImg ? photoImg.width : canvas.width, h = photoImg ? photoImg.height : canvas.height;
+  const out = document.createElement('canvas'); out.width = w; out.height = h;
+  const ctx = out.getContext('2d');
+  if (photoImg) ctx.drawImage(photoImg, 0, 0, w, h);
+  renderer.render(scene, camera);
+  ctx.drawImage(canvas, 0, 0, w, h);
+  const a = document.createElement('a'); a.href = out.toDataURL('image/png'); a.download = 'glasses.png'; a.click();
+};
+
+apply(); layout();
+renderer.setAnimationLoop(() => renderer.render(scene, camera));
+</script>
+</body>
+</html>
